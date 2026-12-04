@@ -84,3 +84,23 @@ class MonitorResponse(BaseModel):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CheckResponse(BaseModel):
+    id: uuid.UUID
+    monitor_id: uuid.UUID
+    checked_at: datetime
+    success: bool
+    duration_ms: int | None
+    http_status: int | None
+    error_type: str | None
+    error_summary: str | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CheckPage(BaseModel):
+    items: list[CheckResponse]
+    page: int
+    page_size: int
+    total: int

@@ -36,6 +36,28 @@ services:
       db:
         condition: service_healthy
     command: ["sh", "./start.sh"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  checker:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      SESSION_SECRET: ${SESSION_SECRET}
+      ALLOW_LOCAL_DEMO_TARGET: ${ALLOW_LOCAL_DEMO_TARGET}
+    volumes:
+      - ./backend:/code
+    depends_on:
+      api:
+        condition: service_healthy
+      demo-target:
+        condition: service_started
+    command: ["python", "-u", "-m", "app.checker"]
     restart: unless-stopped
 
   frontend:

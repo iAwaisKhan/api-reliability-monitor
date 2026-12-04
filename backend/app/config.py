@@ -18,7 +18,7 @@ def get_settings() -> Settings:
     return Settings(
         database_url=os.getenv("DATABASE_URL", "sqlite:///./local.db"),
         session_secret=secret,
-        app_origin=os.getenv("APP_ORIGIN", "http://localhost:5173").rstrip("/"),
+        app_origin=os.getenv("APP_ORIGIN", "http://localhost:5174").rstrip("/"),
         cookie_secure=os.getenv("COOKIE_SECURE", "true").lower() == "true",
         allow_local_demo_target=os.getenv("ALLOW_LOCAL_DEMO_TARGET", "false").lower() == "true",
     )

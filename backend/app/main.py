@@ -1,16 +1,17 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .auth import COOKIE_NAME, current_user, require_origin, set_session_cookie, verify_password
 from .config import get_settings
 from .db import get_db
-from .models import Incident, Monitor, User, WorkerHeartbeat
-from .schemas import LoginRequest, MonitorCreate, MonitorPatch, MonitorResponse, UserResponse
+from .metrics import calculate_metrics, window_start
+from .models import Check, Incident, Monitor, User, WorkerHeartbeat
+from .schemas import CheckPage, LoginRequest, MonitorCreate, MonitorPatch, MonitorResponse, UserResponse
 from .target_url import validate_target_url
 
 settings = get_settings()
@@ -55,9 +56,17 @@ def me(user: User = Depends(current_user)):
 def system_health(_user: User = Depends(current_user), db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
     heartbeat = db.get(WorkerHeartbeat, "checker")
-    now = datetime.now(timezone.utc)
-    stale = heartbeat is None or (now - heartbeat.last_seen_at).total_seconds() > 10
+    stale = checker_is_stale(heartbeat)
     return {"api": "ok", "database": "ok", "checker_stale": stale, "checker_last_seen_at": heartbeat.last_seen_at if heartbeat else None}
+
+
+def checker_is_stale(heartbeat: WorkerHeartbeat | None) -> bool:
+    if heartbeat is None:
+        return True
+    seen = heartbeat.last_seen_at
+    if seen.tzinfo is None:  # SQLite in unit tests does not retain timezone information.
+        seen = seen.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - seen).total_seconds() > 12
 
 
 @app.get("/api/monitors", response_model=list[MonitorResponse])
@@ -85,6 +94,37 @@ def owned_monitor(monitor_id: uuid.UUID, user: User, db: Session) -> Monitor:
 @app.get("/api/monitors/{monitor_id}", response_model=MonitorResponse)
 def get_monitor(monitor_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return owned_monitor(monitor_id, user, db)
+
+
+@app.get("/api/monitors/{monitor_id}/checks", response_model=CheckPage)
+def list_checks(
+    monitor_id: uuid.UUID,
+    window: str = Query(default="24h", pattern="^(24h|7d|30d)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    owned_monitor(monitor_id, user, db)
+    filters = (Check.monitor_id == monitor_id, Check.checked_at >= window_start(window))
+    total = db.scalar(select(func.count()).select_from(Check).where(*filters)) or 0
+    items = db.scalars(
+        select(Check).where(*filters).order_by(Check.checked_at.desc(), Check.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return {"items": items, "page": page, "page_size": page_size, "total": total}
+
+
+@app.get("/api/monitors/{monitor_id}/metrics")
+def monitor_metrics(
+    monitor_id: uuid.UUID,
+    window: str = Query(default="24h", pattern="^(24h|7d|30d)$"),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    monitor = owned_monitor(monitor_id, user, db)
+    checks = db.scalars(select(Check).where(Check.monitor_id == monitor_id, Check.checked_at >= window_start(window))).all()
+    return calculate_metrics(checks, window, monitor.current_state, checker_is_stale(db.get(WorkerHeartbeat, "checker")))
 
 
 @app.patch("/api/monitors/{monitor_id}", response_model=MonitorResponse)
