@@ -39,6 +39,7 @@ dt { color: #718199; font-size: .75rem; }dd { margin: .15rem 0 0; font-weight: 6
 .badge.unknown { background: #edf1f7; color: #42536a; }.badge.up { background: #e4f7eb; color: #176438; }.badge.down { background: #ffe9e9; color: #a32e2e; }.badge.paused { background: #f0ebfa; color: #634397; }
 .empty { text-align: center; padding: 3rem 1rem; }.empty p { color: #66788c; }
 .error { color: #9e2737; background: #fff0f1; border: 1px solid #f5ccd1; padding: .7rem .9rem; border-radius: 9px; }
+.notice { color: #155d37; background: #e8f7ed; border: 1px solid #b9dec7; padding: .7rem .9rem; border-radius: 9px; }
 .login-shell { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }.login-card { width: min(100%, 400px); padding: 2rem; }.login-card p { color: #65768a; }.login-card form { display: grid; gap: 1rem; }
 .warning { color: #75520b; background: #fff6dc; border: 1px solid #e8d394; padding: .7rem .9rem; border-radius: 9px; }
 .metric-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; margin: 1.2rem 0; }
@@ -47,5 +48,7 @@ dt { color: #718199; font-size: .75rem; }dd { margin: .15rem 0 0; font-weight: 6
 select { padding: .55rem; border: 1px solid #cbd7e4; border-radius: 9px; background: white; color: #172437; }
 .table-wrap { overflow-x: auto; }table { width: 100%; border-collapse: collapse; font-size: .88rem; text-align: left; }
 th, td { padding: .7rem .55rem; border-bottom: 1px solid #e5ebf3; white-space: nowrap; }td:last-child { white-space: normal; min-width: 12rem; }
+h3 { margin: 1.5rem 0 .55rem; font-size: 1rem; }
+.alert-status { display: block; white-space: nowrap; margin: .2rem 0; font-size: .78rem; }
 @media (max-width: 700px) { .topbar, .intro { align-items: flex-start; flex-direction: column; }.summary { gap: .5rem; }.summary div { padding: .8rem; }.monitor-form { grid-template-columns: 1fr; }.header-actions { width: 100%; }.shell { padding-top: 1.2rem; } }
 @media (max-width: 700px) { .metric-row { grid-template-columns: repeat(2, 1fr); }.check-detail .panel-head { align-items: flex-start; flex-direction: column; } }

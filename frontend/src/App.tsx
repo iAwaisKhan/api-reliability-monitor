@@ -14,9 +14,12 @@ type Monitor = {
 }
 
 type User = { id: string; email: string }
-type SystemHealth = { checker_stale: boolean; checker_last_seen_at: string | null }
+type SystemHealth = { checker_stale: boolean; checker_last_seen_at: string | null; dispatcher_stale: boolean; dispatcher_last_seen_at: string | null }
 type CheckResult = { id: string; checked_at: string; success: boolean; duration_ms: number | null; http_status: number | null; error_type: string | null; error_summary: string | null }
 type CheckPage = { items: CheckResult[]; page: number; page_size: number; total: number }
+type Notification = { id: string; event_type: string; delivery_state: string; attempts: number; next_attempt_at: string | null; sent_at: string | null; error_summary: string | null }
+type Incident = { id: string; state: string; started_at: string; detected_at: string; recovered_at: string | null; recovery_confirmed_at: string | null; duration_ms: number | null; closure_reason: string | null; notifications: Notification[] }
+type IncidentPage = { items: Incident[]; page: number; page_size: number; total: number }
 type Metrics = { window: string; completed_checks: number; successful_checks: number; failure_count: number; uptime_percent: number | null; latency_p50_ms: number | null; latency_p95_ms: number | null; checker_stale: boolean }
 type WindowSize = '24h' | '7d' | '30d'
 type FormValues = {
@@ -59,10 +62,12 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [windowSize, setWindowSize] = useState<WindowSize>('24h')
   const [checkPage, setCheckPage] = useState<CheckPage | null>(null)
+  const [incidentPage, setIncidentPage] = useState<IncidentPage | null>(null)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [form, setForm] = useState<FormValues>(initialForm)
@@ -93,8 +98,9 @@ export default function App() {
     Promise.all([
       api(`/api/monitors/${selectedId}/checks?window=${windowSize}&page_size=10`) as Promise<CheckPage>,
       api(`/api/monitors/${selectedId}/metrics?window=${windowSize}`) as Promise<Metrics>,
-    ]).then(([checks, summary]) => {
-      if (!cancelled) { setCheckPage(checks); setMetrics(summary) }
+      api(`/api/monitors/${selectedId}/incidents?page_size=10`) as Promise<IncidentPage>,
+    ]).then(([checks, summary, incidents]) => {
+      if (!cancelled) { setCheckPage(checks); setMetrics(summary); setIncidentPage(incidents) }
     }).catch(cause => { if (!cancelled) setError((cause as Error).message) })
     return () => { cancelled = true }
   }, [user, selectedId, windowSize, monitors])
@@ -119,6 +125,7 @@ export default function App() {
     setUser(null)
     setMonitors([])
     setSelectedId(null)
+    setIncidentPage(null)
   }
 
   function startCreate() {
@@ -159,6 +166,16 @@ export default function App() {
     } catch (cause) { setError((cause as Error).message) }
   }
 
+  async function checkNow(monitor: Monitor) {
+    setError('')
+    setNotice('')
+    try {
+      await api(`/api/monitors/${monitor.id}/check-now`, { method: 'POST' })
+      setNotice(`Check queued for ${monitor.name}. Results will appear shortly.`)
+      await refresh()
+    } catch (cause) { setError((cause as Error).message) }
+  }
+
   async function remove(monitor: Monitor) {
     if (!window.confirm(`Delete ${monitor.name} and all its history?`)) return
     setError('')
@@ -188,7 +205,9 @@ export default function App() {
     <section className="intro"><div><h2>Your monitors</h2><p>Scheduled checks run in the background. Status changes after three failures or two recovery successes.</p></div>
       <div className="actions"><button className="ghost" onClick={() => refresh().catch(cause => setError((cause as Error).message))}>Refresh</button><button onClick={startCreate}>Add monitor</button></div></section>
     {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="notice" role="status">{notice}</p>}
     {systemHealth?.checker_stale && <p className="warning" role="status">Checker heartbeat is stale. Monitor states may be out of date.</p>}
+    {systemHealth?.dispatcher_stale && <p className="warning" role="status">Email dispatcher heartbeat is stale. Incident alerts may be delayed.</p>}
     <section className="summary"><div><strong>{monitors.filter(x => x.enabled && x.current_state === 'UP').length}</strong><span>Up</span></div><div><strong>{monitors.filter(x => x.enabled && x.current_state === 'DOWN').length}</strong><span>Down</span></div><div><strong>{monitors.filter(x => x.enabled && x.current_state === 'UNKNOWN').length}</strong><span>Unknown</span></div><div><strong>{monitors.filter(x => !x.enabled).length}</strong><span>Paused</span></div></section>
     {showForm && <section className="panel"><div className="panel-head"><h2>{editingId ? 'Edit monitor' : 'Add monitor'}</h2><button className="ghost" onClick={() => setShowForm(false)}>Cancel</button></div>
       <form className="monitor-form" onSubmit={save}>
@@ -205,12 +224,16 @@ export default function App() {
         <div className="card-head"><h2>{monitor.name}</h2><span className={`badge ${monitor.enabled ? monitor.current_state.toLowerCase() : 'paused'}`}>{monitor.enabled ? monitor.current_state : 'PAUSED'}</span></div>
         <p className="url">{monitor.url}</p><dl><div><dt>Expected</dt><dd>{monitor.expected_status}</dd></div><div><dt>Interval</dt><dd>{monitor.interval_seconds}s</dd></div><div><dt>Timeout</dt><dd>{monitor.timeout_seconds}s</dd></div></dl>
         <p className="last-check">Last check: {displayTime(monitor.last_checked_at)}</p>
-        <div className="card-actions"><button className="ghost" onClick={() => { setSelectedId(monitor.id); setCheckPage(null); setMetrics(null) }}>View checks</button><button className="ghost" onClick={() => startEdit(monitor)}>Edit</button><button className="ghost" onClick={() => toggle(monitor)}>{monitor.enabled ? 'Pause' : 'Resume'}</button><button className="danger" onClick={() => remove(monitor)}>Delete</button></div>
+        <div className="card-actions"><button className="ghost" onClick={() => { setSelectedId(monitor.id); setCheckPage(null); setMetrics(null); setIncidentPage(null) }}>View details</button><button className="ghost" onClick={() => checkNow(monitor)} disabled={!monitor.enabled}>Check now</button><button className="ghost" onClick={() => startEdit(monitor)}>Edit</button><button className="ghost" onClick={() => toggle(monitor)}>{monitor.enabled ? 'Pause' : 'Resume'}</button><button className="danger" onClick={() => remove(monitor)}>Delete</button></div>
       </article>)}</section>}
-    {selectedId && <section className="panel check-detail"><div className="panel-head"><div><p className="eyebrow">Check history</p><h2>{monitors.find(x => x.id === selectedId)?.name ?? 'Monitor'}</h2></div><div className="actions"><label>Window<select value={windowSize} onChange={event => setWindowSize(event.target.value as WindowSize)}><option value="24h">24 hours</option><option value="7d">7 days</option><option value="30d">30 days</option></select></label><button className="ghost" onClick={() => setSelectedId(null)}>Close</button></div></div>
+    {selectedId && <section className="panel check-detail"><div className="panel-head"><div><p className="eyebrow">Monitor details</p><h2>{monitors.find(x => x.id === selectedId)?.name ?? 'Monitor'}</h2></div><div className="actions"><label>Window<select value={windowSize} onChange={event => setWindowSize(event.target.value as WindowSize)}><option value="24h">24 hours</option><option value="7d">7 days</option><option value="30d">30 days</option></select></label><button className="ghost" onClick={() => setSelectedId(null)}>Close</button></div></div>
       {metrics && <div className="metric-row"><div><strong>{metrics.uptime_percent == null ? 'N/A' : `${metrics.uptime_percent}%`}</strong><span>Uptime</span></div><div><strong>{metrics.completed_checks}</strong><span>Completed</span></div><div><strong>{metrics.failure_count}</strong><span>Failed</span></div><div><strong>{metrics.latency_p95_ms == null ? 'N/A' : `${metrics.latency_p95_ms} ms`}</strong><span>p95 latency</span></div></div>}
+      <h3>Recent checks</h3>
       {checkPage && (checkPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Time</th><th>Result</th><th>HTTP</th><th>Duration</th><th>Details</th></tr></thead><tbody>{checkPage.items.map(check => <tr key={check.id}><td>{displayTime(check.checked_at)}</td><td>{check.success ? 'Success' : 'Failure'}</td><td>{check.http_status ?? '—'}</td><td>{check.duration_ms == null ? '—' : `${check.duration_ms} ms`}</td><td>{check.error_summary ?? '—'}</td></tr>)}</tbody></table></div> : <p>No completed checks in this window yet.</p>)}
       {checkPage && checkPage.total > checkPage.items.length && <p className="muted">Showing latest {checkPage.items.length} of {checkPage.total} checks.</p>}
+      <h3>Recent incidents</h3>
+      {incidentPage && (incidentPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Detected</th><th>State</th><th>Started</th><th>Recovered</th><th>Duration</th><th>Alerts</th></tr></thead><tbody>{incidentPage.items.map(incident => <tr key={incident.id}><td>{displayTime(incident.detected_at)}</td><td>{incident.state}</td><td>{displayTime(incident.started_at)}</td><td>{incident.recovered_at ? displayTime(incident.recovered_at) : '—'}</td><td>{incident.duration_ms == null ? '—' : `${Math.round(incident.duration_ms / 1000)} s`}</td><td>{incident.notifications.map(event => <span className="alert-status" key={event.id} title={event.error_summary ?? undefined}>{event.event_type}: {event.delivery_state}{event.delivery_state === 'FAILED' ? ` (retry ${event.attempts})` : ''}</span>)}</td></tr>)}</tbody></table></div> : <p>No incidents yet.</p>)}
+      {incidentPage && incidentPage.total > incidentPage.items.length && <p className="muted">Showing latest {incidentPage.items.length} of {incidentPage.total} incidents.</p>}
     </section>}
   </main>
 }

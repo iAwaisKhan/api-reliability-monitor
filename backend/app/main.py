@@ -10,8 +10,8 @@ from .auth import COOKIE_NAME, current_user, require_origin, set_session_cookie,
 from .config import get_settings
 from .db import get_db
 from .metrics import calculate_metrics, window_start
-from .models import Check, Incident, Monitor, User, WorkerHeartbeat
-from .schemas import CheckPage, LoginRequest, MonitorCreate, MonitorPatch, MonitorResponse, UserResponse
+from .models import Check, Incident, Monitor, Notification, User, WorkerHeartbeat
+from .schemas import CheckPage, IncidentPage, LoginRequest, MonitorCreate, MonitorPatch, MonitorResponse, UserResponse
 from .target_url import validate_target_url
 
 settings = get_settings()
@@ -55,18 +55,28 @@ def me(user: User = Depends(current_user)):
 @app.get("/api/system/health")
 def system_health(_user: User = Depends(current_user), db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
-    heartbeat = db.get(WorkerHeartbeat, "checker")
-    stale = checker_is_stale(heartbeat)
-    return {"api": "ok", "database": "ok", "checker_stale": stale, "checker_last_seen_at": heartbeat.last_seen_at if heartbeat else None}
+    checker = db.get(WorkerHeartbeat, "checker")
+    dispatcher = db.get(WorkerHeartbeat, "dispatcher")
+    return {
+        "api": "ok", "database": "ok",
+        "checker_stale": checker_is_stale(checker),
+        "checker_last_seen_at": checker.last_seen_at if checker else None,
+        "dispatcher_stale": worker_is_stale(dispatcher, 30),
+        "dispatcher_last_seen_at": dispatcher.last_seen_at if dispatcher else None,
+    }
 
 
 def checker_is_stale(heartbeat: WorkerHeartbeat | None) -> bool:
+    return worker_is_stale(heartbeat, 12)
+
+
+def worker_is_stale(heartbeat: WorkerHeartbeat | None, max_age_seconds: int) -> bool:
     if heartbeat is None:
         return True
     seen = heartbeat.last_seen_at
     if seen.tzinfo is None:  # SQLite in unit tests does not retain timezone information.
         seen = seen.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - seen).total_seconds() > 12
+    return (datetime.now(timezone.utc) - seen).total_seconds() > max_age_seconds
 
 
 @app.get("/api/monitors", response_model=list[MonitorResponse])
@@ -125,6 +135,78 @@ def monitor_metrics(
     monitor = owned_monitor(monitor_id, user, db)
     checks = db.scalars(select(Check).where(Check.monitor_id == monitor_id, Check.checked_at >= window_start(window))).all()
     return calculate_metrics(checks, window, monitor.current_state, checker_is_stale(db.get(WorkerHeartbeat, "checker")))
+
+
+@app.get("/api/monitors/{monitor_id}/incidents", response_model=IncidentPage)
+def list_incidents(
+    monitor_id: uuid.UUID,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    owned_monitor(monitor_id, user, db)
+    total = db.scalar(select(func.count()).select_from(Incident).where(Incident.monitor_id == monitor_id)) or 0
+    incidents = db.scalars(
+        select(Incident).where(Incident.monitor_id == monitor_id)
+        .order_by(Incident.detected_at.desc(), Incident.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    by_incident = {incident.id: [] for incident in incidents}
+    if by_incident:
+        events = db.scalars(select(Notification).where(Notification.incident_id.in_(list(by_incident))).order_by(Notification.event_type)).all()
+        for event in events:
+            by_incident[event.incident_id].append(event)
+    items = []
+    for incident in incidents:
+        started = incident.started_at
+        recovered = incident.recovered_at
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        if recovered is not None and recovered.tzinfo is None:
+            recovered = recovered.replace(tzinfo=timezone.utc)
+        duration = max(0, round((recovered - started).total_seconds() * 1000)) if incident.state == "CLOSED" and recovered else None
+        items.append({
+            "id": incident.id, "monitor_id": incident.monitor_id,
+            "started_at": incident.started_at, "detected_at": incident.detected_at,
+            "recovered_at": incident.recovered_at, "recovery_confirmed_at": incident.recovery_confirmed_at,
+            "duration_ms": duration, "state": incident.state,
+            "closure_reason": incident.closure_reason, "notifications": by_incident[incident.id],
+        })
+    return {"items": items, "page": page, "page_size": page_size, "total": total}
+
+
+@app.post("/api/monitors/{monitor_id}/check-now", status_code=202)
+def check_now(
+    monitor_id: uuid.UUID,
+    _origin: None = Depends(require_origin),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    monitor = db.scalar(select(Monitor).where(Monitor.id == monitor_id).with_for_update())
+    if monitor is None or monitor.owner_id != user.id:
+        raise HTTPException(status_code=404, detail="Monitor not found")
+    if not monitor.enabled:
+        raise HTTPException(status_code=409, detail="Resume this monitor before checking")
+    now = datetime.now(timezone.utc)
+    requested = monitor.last_check_requested_at
+    checked = monitor.last_checked_at
+    due = monitor.next_run_at
+    if requested is not None and requested.tzinfo is None:
+        requested = requested.replace(tzinfo=timezone.utc)
+    if checked is not None and checked.tzinfo is None:
+        checked = checked.replace(tzinfo=timezone.utc)
+    if due is not None and due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    if requested and (checked is None or checked < requested) and (now - requested).total_seconds() <= monitor.timeout_seconds + 5:
+        raise HTTPException(status_code=409, detail="A check is already in progress")
+    if due is not None and due <= now:
+        raise HTTPException(status_code=409, detail="A check is already queued")
+    if requested and (now - requested).total_seconds() < 10:
+        raise HTTPException(status_code=429, detail="Wait 10 seconds between checks")
+    monitor.next_run_at = now
+    db.commit()
+    return {"status": "queued", "monitor_id": monitor.id}
 
 
 @app.patch("/api/monitors/{monitor_id}", response_model=MonitorResponse)

@@ -104,3 +104,35 @@ class CheckPage(BaseModel):
     page: int
     page_size: int
     total: int
+
+
+class NotificationResponse(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    delivery_state: str
+    attempts: int
+    next_attempt_at: datetime | None
+    sent_at: datetime | None
+    error_summary: str | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class IncidentResponse(BaseModel):
+    id: uuid.UUID
+    monitor_id: uuid.UUID
+    started_at: datetime
+    detected_at: datetime
+    recovered_at: datetime | None
+    recovery_confirmed_at: datetime | None
+    duration_ms: int | None
+    state: str
+    closure_reason: str | None
+    notifications: list[NotificationResponse]
+
+
+class IncidentPage(BaseModel):
+    items: list[IncidentResponse]
+    page: int
+    page_size: int
+    total: int

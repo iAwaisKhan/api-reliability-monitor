@@ -60,6 +60,23 @@ services:
     command: ["python", "-u", "-m", "app.checker"]
     restart: unless-stopped
 
+  dispatcher:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      SESSION_SECRET: ${SESSION_SECRET}
+      APP_ORIGIN: ${APP_ORIGIN}
+    volumes:
+      - ./backend:/code
+    depends_on:
+      api:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    command: ["python", "-u", "-m", "app.dispatcher"]
+    restart: unless-stopped
+
   frontend:
     build: ./frontend
     ports:
