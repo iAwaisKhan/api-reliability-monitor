@@ -26,7 +26,7 @@ The dispatcher claims pending or failed events, sends one plain-text email to th
 
 Local SMTP defaults to `mailpit:1025`. For a real SMTP server, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and `SMTP_STARTTLS=true` in `.env`; set `SMTP_USERNAME` and `SMTP_PASSWORD` if authentication is required. The application rejects SMTP credentials when STARTTLS is disabled. Mailpit stores mail in its container; this development setup does not persist its inbox across a container restart.
 
-The dashboard refreshes every 15 seconds, shows UP/DOWN/UNKNOWN/PAUSED counts and worker warnings, and offers recent checks, incidents, alert delivery states, and 24h/7d/30d metrics per monitor. Uptime is successful completed checks divided by all completed checks in the window. p50/p95 latency uses successful checks only. No samples are shown as N/A.
+The dashboard refreshes every 15 seconds, shows UP/DOWN/UNKNOWN/PAUSED counts and worker warnings, and offers recent checks, incidents, alert delivery states, and 24h/7d/30d metrics per monitor. The detail view plots the latest 100 successful latency samples in the selected window. Uptime is successful completed checks divided by all completed checks in the window. p50/p95 latency uses successful checks only. No samples are shown as N/A.
 
 ## Current API
 
@@ -43,11 +43,23 @@ Write requests require an `Origin` header matching `APP_ORIGIN`. The frontend su
 
 ## Verification
 
-From `backend/`, run `python -m unittest discover -s tests -v` after installing backend dependencies. From `frontend/`, run `npm ci` and `npm run build`. On this machine, all 21 backend tests and the frontend production build passed. The seven-service Compose stack started, with API and database healthy.
+From `backend/`, run `python -m unittest discover -s tests -v` after installing backend dependencies. From `frontend/`, run `npm ci` and `npm run build`. The seven-service Compose stack starts with API and database health checks.
+
+Run the repeatable local acceptance demo after creating an administrator:
+
+```powershell
+python scripts/acceptance_demo.py --email you@example.com
+```
+
+The script prompts for the password, creates a demo monitor, drives one 200 check, three 500 checks, then two 200 checks with the normal Check now cooldown. It verifies one closed incident, both `SENT` events, and two Mailpit messages. It leaves the monitor for dashboard review and writes IDs to the ignored `artifacts/local-acceptance.json`. For an isolated stack on different ports, set `ACCEPTANCE_API_URL`, `ACCEPTANCE_DEMO_URL`, `ACCEPTANCE_MAILPIT_URL`, and `ACCEPTANCE_ORIGIN` before running it.
+
+Release verification on 2026-12-07 passed 23 backend tests, the frontend production build, Compose configuration validation, and the acceptance sequence against a fresh checkout and separate database. A backup was restored into a separate database; the source and restored counts matched for monitors, checks, incidents, and notifications. The retention command's preview ran against the local PostgreSQL database without deleting data.
 
 A live PostgreSQL/demo run verified a scheduled 200 check, three consecutive 500 checks opening one incident, two 200 checks recovering the same incident, a real timeout stored as `TIMEOUT`, and a healthy check clearing the streak. Stopping the checker made `/api/system/health` report a stale heartbeat; restarting it restored freshness. A later local run verified a queued Check now request, SMTP failure while Mailpit was stopped, the DOWN event sent on retry, the RECOVERED event sent after recovery, and two captured Mailpit messages. Both worker heartbeats were fresh afterward. The sign-in page was visually checked; the signed-in dashboard has not yet been visually inspected.
 
-The local administrator for this workspace has its email and password in the ignored `.local-admin-credentials` file. For a fresh setup, run `create-admin` and choose a new password. Do not commit the credentials file.
+For a fresh setup, run `create-admin` and choose a new password. Never commit credentials. Local operators can preview and apply explicit 30-day check cleanup with `python -m app.maintenance cleanup-checks`; see [OPERATIONS.md](OPERATIONS.md) for commands, backup rehearsal, and fault response.
+
+This is a verified local project. Public hosting, continuous uptime, real SMTP delivery, and cross-site cookies have not been verified. A Vercel frontend alone would not run the continuous checker, dispatcher, and PostgreSQL database.
 
 ## Project documents
 

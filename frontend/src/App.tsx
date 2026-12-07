@@ -55,6 +55,43 @@ function displayTime(value: string | null) {
   return value ? new Date(value).toLocaleString() : 'No checks yet'
 }
 
+function LatencyChart({ checks }: { checks: CheckResult[] }) {
+  const samples = checks.filter(check => check.success && check.duration_ms !== null)
+    .map(check => ({ time: new Date(check.checked_at).getTime(), duration: check.duration_ms as number }))
+    .sort((a, b) => a.time - b.time)
+  if (!samples.length) return <p className="muted">No successful latency samples in these recent checks.</p>
+
+  const width = 680
+  const height = 190
+  const left = 48
+  const right = width - 15
+  const top = 16
+  const bottom = height - 28
+  const maxDuration = Math.max(1, ...samples.map(sample => sample.duration))
+  const minTime = samples[0].time
+  const maxTime = samples[samples.length - 1].time
+  const x = (time: number, index: number) => maxTime === minTime
+    ? left + (right - left) * (samples.length === 1 ? 0.5 : index / (samples.length - 1))
+    : left + (right - left) * (time - minTime) / (maxTime - minTime)
+  const y = (duration: number) => bottom - (bottom - top) * duration / maxDuration
+  const points = samples.map((sample, index) => `${x(sample.time, index)},${y(sample.duration)}`).join(' ')
+
+  return <div className="latency-chart">
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Latency over time for the latest ${samples.length} successful checks; maximum ${maxDuration} milliseconds`}>
+      <line x1={left} y1={top} x2={left} y2={bottom} className="chart-axis" />
+      <line x1={left} y1={bottom} x2={right} y2={bottom} className="chart-axis" />
+      <line x1={left} y1={(top + bottom) / 2} x2={right} y2={(top + bottom) / 2} className="chart-grid" />
+      <text x={left - 6} y={top + 4} textAnchor="end">{maxDuration} ms</text>
+      <text x={left - 6} y={bottom + 4} textAnchor="end">0</text>
+      <text x={left} y={height - 6}>{new Date(minTime).toLocaleString()}</text>
+      <text x={right} y={height - 6} textAnchor="end">{new Date(maxTime).toLocaleString()}</text>
+      {samples.length > 1 && <polyline points={points} className="chart-line" />}
+      {samples.map((sample, index) => <circle key={`${sample.time}-${index}`} cx={x(sample.time, index)} cy={y(sample.duration)} r="3.5" className="chart-dot"><title>{`${new Date(sample.time).toLocaleString()}: ${sample.duration} ms`}</title></circle>)}
+    </svg>
+    <p className="muted">Latest {samples.length} successful samples shown; metrics above use every completed check in the selected window.</p>
+  </div>
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [monitors, setMonitors] = useState<Monitor[]>([])
@@ -96,7 +133,7 @@ export default function App() {
     if (!user || !selectedId) return
     let cancelled = false
     Promise.all([
-      api(`/api/monitors/${selectedId}/checks?window=${windowSize}&page_size=10`) as Promise<CheckPage>,
+      api(`/api/monitors/${selectedId}/checks?window=${windowSize}&page_size=100`) as Promise<CheckPage>,
       api(`/api/monitors/${selectedId}/metrics?window=${windowSize}`) as Promise<Metrics>,
       api(`/api/monitors/${selectedId}/incidents?page_size=10`) as Promise<IncidentPage>,
     ]).then(([checks, summary, incidents]) => {
@@ -227,10 +264,12 @@ export default function App() {
         <div className="card-actions"><button className="ghost" onClick={() => { setSelectedId(monitor.id); setCheckPage(null); setMetrics(null); setIncidentPage(null) }}>View details</button><button className="ghost" onClick={() => checkNow(monitor)} disabled={!monitor.enabled}>Check now</button><button className="ghost" onClick={() => startEdit(monitor)}>Edit</button><button className="ghost" onClick={() => toggle(monitor)}>{monitor.enabled ? 'Pause' : 'Resume'}</button><button className="danger" onClick={() => remove(monitor)}>Delete</button></div>
       </article>)}</section>}
     {selectedId && <section className="panel check-detail"><div className="panel-head"><div><p className="eyebrow">Monitor details</p><h2>{monitors.find(x => x.id === selectedId)?.name ?? 'Monitor'}</h2></div><div className="actions"><label>Window<select value={windowSize} onChange={event => setWindowSize(event.target.value as WindowSize)}><option value="24h">24 hours</option><option value="7d">7 days</option><option value="30d">30 days</option></select></label><button className="ghost" onClick={() => setSelectedId(null)}>Close</button></div></div>
-      {metrics && <div className="metric-row"><div><strong>{metrics.uptime_percent == null ? 'N/A' : `${metrics.uptime_percent}%`}</strong><span>Uptime</span></div><div><strong>{metrics.completed_checks}</strong><span>Completed</span></div><div><strong>{metrics.failure_count}</strong><span>Failed</span></div><div><strong>{metrics.latency_p95_ms == null ? 'N/A' : `${metrics.latency_p95_ms} ms`}</strong><span>p95 latency</span></div></div>}
+      {metrics && <div className="metric-row"><div><strong>{metrics.uptime_percent == null ? 'N/A' : `${metrics.uptime_percent}%`}</strong><span>Uptime</span></div><div><strong>{metrics.completed_checks}</strong><span>Completed</span></div><div><strong>{metrics.failure_count}</strong><span>Failed</span></div><div><strong>{metrics.latency_p50_ms == null ? 'N/A' : `${metrics.latency_p50_ms} ms`}</strong><span>p50 latency</span></div><div><strong>{metrics.latency_p95_ms == null ? 'N/A' : `${metrics.latency_p95_ms} ms`}</strong><span>p95 latency</span></div></div>}
+      <h3>Latency chart</h3>
+      {checkPage && <LatencyChart checks={checkPage.items} />}
       <h3>Recent checks</h3>
-      {checkPage && (checkPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Time</th><th>Result</th><th>HTTP</th><th>Duration</th><th>Details</th></tr></thead><tbody>{checkPage.items.map(check => <tr key={check.id}><td>{displayTime(check.checked_at)}</td><td>{check.success ? 'Success' : 'Failure'}</td><td>{check.http_status ?? '—'}</td><td>{check.duration_ms == null ? '—' : `${check.duration_ms} ms`}</td><td>{check.error_summary ?? '—'}</td></tr>)}</tbody></table></div> : <p>No completed checks in this window yet.</p>)}
-      {checkPage && checkPage.total > checkPage.items.length && <p className="muted">Showing latest {checkPage.items.length} of {checkPage.total} checks.</p>}
+      {checkPage && (checkPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Time</th><th>Result</th><th>HTTP</th><th>Duration</th><th>Details</th></tr></thead><tbody>{checkPage.items.slice(0, 10).map(check => <tr key={check.id}><td>{displayTime(check.checked_at)}</td><td>{check.success ? 'Success' : 'Failure'}</td><td>{check.http_status ?? '—'}</td><td>{check.duration_ms == null ? '—' : `${check.duration_ms} ms`}</td><td>{check.error_summary ?? '—'}</td></tr>)}</tbody></table></div> : <p>No completed checks in this window yet.</p>)}
+      {checkPage && checkPage.total > 10 && <p className="muted">Showing latest 10 of {checkPage.total} checks in the table.</p>}
       <h3>Recent incidents</h3>
       {incidentPage && (incidentPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Detected</th><th>State</th><th>Started</th><th>Recovered</th><th>Duration</th><th>Alerts</th></tr></thead><tbody>{incidentPage.items.map(incident => <tr key={incident.id}><td>{displayTime(incident.detected_at)}</td><td>{incident.state}</td><td>{displayTime(incident.started_at)}</td><td>{incident.recovered_at ? displayTime(incident.recovered_at) : '—'}</td><td>{incident.duration_ms == null ? '—' : `${Math.round(incident.duration_ms / 1000)} s`}</td><td>{incident.notifications.map(event => <span className="alert-status" key={event.id} title={event.error_summary ?? undefined}>{event.event_type}: {event.delivery_state}{event.delivery_state === 'FAILED' ? ` (retry ${event.attempts})` : ''}</span>)}</td></tr>)}</tbody></table></div> : <p>No incidents yet.</p>)}
       {incidentPage && incidentPage.total > incidentPage.items.length && <p className="muted">Showing latest {incidentPage.items.length} of {incidentPage.total} incidents.</p>}
