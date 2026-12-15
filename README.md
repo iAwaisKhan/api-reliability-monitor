@@ -1,6 +1,12 @@
 # API Reliability Monitor
 
+[![Verify](https://github.com/iAwaisKhan/api-reliability-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/iAwaisKhan/api-reliability-monitor/actions/workflows/ci.yml)
+
 Current implementation of a solo placement project. The local stack has a React/Vite dashboard, FastAPI API, PostgreSQL, a scheduled checker, a separate email dispatcher, a controllable demo endpoint, and Mailpit. Checks, incident transitions, metrics, and notification delivery state are persisted.
+
+![Monitor details from a local outage and recovery demo](docs/screenshots/monitor-details.png)
+
+The screenshot shows a controlled incident: three failed checks, one closed incident, and sent DOWN and RECOVERED alerts. It is local demo evidence, not a public uptime claim.
 
 ## Local setup
 
@@ -43,7 +49,7 @@ Write requests require an `Origin` header matching `APP_ORIGIN`. The frontend su
 
 ## Verification
 
-From `backend/`, run `python -m unittest discover -s tests -v` after installing backend dependencies. From `frontend/`, run `npm ci` and `npm run build`. The seven-service Compose stack starts with API and database health checks.
+From `backend/`, install `requirements-dev.txt` and run `python -m unittest discover -s tests -v`. From `frontend/`, run `npm ci` and `npm run build`. GitHub Actions runs both checks on pushes and pull requests. The seven-service Compose stack starts with API and database health checks.
 
 Run the repeatable local acceptance demo after creating an administrator:
 
@@ -55,7 +61,7 @@ The script prompts for the password, creates a demo monitor, drives one 200 chec
 
 Release verification on 2026-12-07 passed 23 backend tests, the frontend production build, Compose configuration validation, and the acceptance sequence against a fresh checkout and separate database. A backup was restored into a separate database; the source and restored counts matched for monitors, checks, incidents, and notifications. The retention command's preview ran against the local PostgreSQL database without deleting data.
 
-A live PostgreSQL/demo run verified a scheduled 200 check, three consecutive 500 checks opening one incident, two 200 checks recovering the same incident, a real timeout stored as `TIMEOUT`, and a healthy check clearing the streak. Stopping the checker made `/api/system/health` report a stale heartbeat; restarting it restored freshness. A later local run verified a queued Check now request, SMTP failure while Mailpit was stopped, the DOWN event sent on retry, the RECOVERED event sent after recovery, and two captured Mailpit messages. Both worker heartbeats were fresh afterward. The sign-in page was visually checked; the signed-in dashboard has not yet been visually inspected.
+A live PostgreSQL/demo run verified a scheduled 200 check, three consecutive 500 checks opening one incident, two 200 checks recovering the same incident, a real timeout stored as `TIMEOUT`, and a healthy check clearing the streak. Stopping the checker made `/api/system/health` report a stale heartbeat; restarting it restored freshness. A later local run verified a queued Check now request, SMTP failure while Mailpit was stopped, the DOWN event sent on retry, the RECOVERED event sent after recovery, and two captured Mailpit messages. Both worker heartbeats were fresh afterward. On 2026-12-16, the signed-in dashboard was inspected in headless Chrome at 1440, 390, and 320 pixel widths. The chart and history rendered, the page had no horizontal overflow or browser errors, and the scrollable history accepted keyboard focus.
 
 For a fresh setup, run `create-admin` and choose a new password. Never commit credentials. Local operators can preview and apply explicit 30-day check cleanup with `python -m app.maintenance cleanup-checks`; see [OPERATIONS.md](OPERATIONS.md) for commands, backup rehearsal, and fault response.
 

@@ -57,4 +57,4 @@ An SMTP server can accept mail just before the dispatcher crashes. If the databa
 
 ## Release checks
 
-Run backend tests, the frontend build, `docker compose config --quiet`, and `scripts/acceptance_demo.py`. Keep `ALLOW_LOCAL_DEMO_TARGET=false` outside development. Verify a real deployment's HTTPS, cookie attributes, CORS, SMTP, backups, and worker uptime before describing it as continuously hosted.
+Run backend tests, the frontend build, `docker compose config --quiet`, and `scripts/acceptance_demo.py`. GitHub Actions checks the backend and frontend on every push and pull request; the Compose acceptance demo remains a local release check. Keep `ALLOW_LOCAL_DEMO_TARGET=false` outside development. Verify a real deployment's HTTPS, cookie attributes, CORS, SMTP, backups, and worker uptime before describing it as continuously hosted.

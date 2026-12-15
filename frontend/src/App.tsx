@@ -76,7 +76,7 @@ function LatencyChart({ checks }: { checks: CheckResult[] }) {
   const y = (duration: number) => bottom - (bottom - top) * duration / maxDuration
   const points = samples.map((sample, index) => `${x(sample.time, index)},${y(sample.duration)}`).join(' ')
 
-  return <div className="latency-chart">
+  return <div className="latency-chart" role="region" aria-label="Latency chart, scroll horizontally for all samples" tabIndex={0}>
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Latency over time for the latest ${samples.length} successful checks; maximum ${maxDuration} milliseconds`}>
       <line x1={left} y1={top} x2={left} y2={bottom} className="chart-axis" />
       <line x1={left} y1={bottom} x2={right} y2={bottom} className="chart-axis" />
@@ -88,6 +88,7 @@ function LatencyChart({ checks }: { checks: CheckResult[] }) {
       {samples.length > 1 && <polyline points={points} className="chart-line" />}
       {samples.map((sample, index) => <circle key={`${sample.time}-${index}`} cx={x(sample.time, index)} cy={y(sample.duration)} r="3.5" className="chart-dot"><title>{`${new Date(sample.time).toLocaleString()}: ${sample.duration} ms`}</title></circle>)}
     </svg>
+    <p className="scroll-hint">Swipe horizontally to see the full chart.</p>
     <p className="muted">Latest {samples.length} successful samples shown; metrics above use every completed check in the selected window.</p>
   </div>
 }
@@ -268,10 +269,12 @@ export default function App() {
       <h3>Latency chart</h3>
       {checkPage && <LatencyChart checks={checkPage.items} />}
       <h3>Recent checks</h3>
-      {checkPage && (checkPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Time</th><th>Result</th><th>HTTP</th><th>Duration</th><th>Details</th></tr></thead><tbody>{checkPage.items.slice(0, 10).map(check => <tr key={check.id}><td>{displayTime(check.checked_at)}</td><td>{check.success ? 'Success' : 'Failure'}</td><td>{check.http_status ?? '—'}</td><td>{check.duration_ms == null ? '—' : `${check.duration_ms} ms`}</td><td>{check.error_summary ?? '—'}</td></tr>)}</tbody></table></div> : <p>No completed checks in this window yet.</p>)}
+      <p className="scroll-hint">Swipe the table horizontally to see all columns.</p>
+      {checkPage && (checkPage.items.length ? <div className="table-wrap" role="region" aria-label="Recent checks, scroll horizontally for all columns" tabIndex={0}><table><thead><tr><th>Time</th><th>Result</th><th>HTTP</th><th>Duration</th><th>Details</th></tr></thead><tbody>{checkPage.items.slice(0, 10).map(check => <tr key={check.id}><td>{displayTime(check.checked_at)}</td><td>{check.success ? 'Success' : 'Failure'}</td><td>{check.http_status ?? '—'}</td><td>{check.duration_ms == null ? '—' : `${check.duration_ms} ms`}</td><td>{check.error_summary ?? '—'}</td></tr>)}</tbody></table></div> : <p>No completed checks in this window yet.</p>)}
       {checkPage && checkPage.total > 10 && <p className="muted">Showing latest 10 of {checkPage.total} checks in the table.</p>}
       <h3>Recent incidents</h3>
-      {incidentPage && (incidentPage.items.length ? <div className="table-wrap"><table><thead><tr><th>Detected</th><th>State</th><th>Started</th><th>Recovered</th><th>Duration</th><th>Alerts</th></tr></thead><tbody>{incidentPage.items.map(incident => <tr key={incident.id}><td>{displayTime(incident.detected_at)}</td><td>{incident.state}</td><td>{displayTime(incident.started_at)}</td><td>{incident.recovered_at ? displayTime(incident.recovered_at) : '—'}</td><td>{incident.duration_ms == null ? '—' : `${Math.round(incident.duration_ms / 1000)} s`}</td><td>{incident.notifications.map(event => <span className="alert-status" key={event.id} title={event.error_summary ?? undefined}>{event.event_type}: {event.delivery_state}{event.delivery_state === 'FAILED' ? ` (retry ${event.attempts})` : ''}</span>)}</td></tr>)}</tbody></table></div> : <p>No incidents yet.</p>)}
+      <p className="scroll-hint">Swipe the table horizontally to see all columns.</p>
+      {incidentPage && (incidentPage.items.length ? <div className="table-wrap" role="region" aria-label="Recent incidents, scroll horizontally for all columns" tabIndex={0}><table><thead><tr><th>Detected</th><th>State</th><th>Started</th><th>Recovered</th><th>Duration</th><th>Alerts</th></tr></thead><tbody>{incidentPage.items.map(incident => <tr key={incident.id}><td>{displayTime(incident.detected_at)}</td><td>{incident.state}</td><td>{displayTime(incident.started_at)}</td><td>{incident.recovered_at ? displayTime(incident.recovered_at) : '—'}</td><td>{incident.duration_ms == null ? '—' : `${Math.round(incident.duration_ms / 1000)} s`}</td><td>{incident.notifications.map(event => <span className="alert-status" key={event.id} title={event.error_summary ?? undefined}>{event.event_type}: {event.delivery_state}{event.delivery_state === 'FAILED' ? ` (retry ${event.attempts})` : ''}</span>)}</td></tr>)}</tbody></table></div> : <p>No incidents yet.</p>)}
       {incidentPage && incidentPage.total > incidentPage.items.length && <p className="muted">Showing latest {incidentPage.items.length} of {incidentPage.total} incidents.</p>}
     </section>}
   </main>
