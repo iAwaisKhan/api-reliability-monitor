@@ -4,16 +4,22 @@ import hmac
 import secrets
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, Response, status
+from sqlalchemy import case, delete
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import get_db
-from .models import User
+from .models import LoginAttempt, User
 
 COOKIE_NAME = "arm_session"
 SESSION_SECONDS = 12 * 60 * 60
+LOGIN_WINDOW = timedelta(minutes=15)
+LOGIN_LIMITS = {"ip": 20, "pair": 5}
 
 
 def _b64(data: bytes) -> str:
@@ -41,6 +47,53 @@ def verify_password(password: str, stored: str) -> bool:
         return hmac.compare_digest(actual, _unb64(expected))
     except (ValueError, TypeError):
         return False
+
+
+def _login_buckets(client_ip: str, email: str) -> dict[str, int]:
+    secret = get_settings().session_secret.encode()
+    values = {"ip": client_ip, "pair": f"{client_ip}:{email}"}
+    return {
+        hmac.new(secret, f"{scope}:{value}".encode(), hashlib.sha256).hexdigest(): LOGIN_LIMITS[scope]
+        for scope, value in values.items()
+    }
+
+
+def reserve_login_attempt(db: Session, client_ip: str, email: str) -> None:
+    """Atomically count an attempt before password hashing, across API processes."""
+    now = datetime.now(timezone.utc)
+    cutoff = now - LOGIN_WINDOW
+    dialect = db.get_bind().dialect.name
+    if dialect not in {"postgresql", "sqlite"}:
+        raise RuntimeError("Login rate limiting requires PostgreSQL or SQLite")
+    insert = postgres_insert if dialect == "postgresql" else sqlite_insert
+    blocked_until = None
+    for key, limit in _login_buckets(client_ip, email).items():
+        expired = LoginAttempt.window_started_at <= cutoff
+        statement = insert(LoginAttempt).values(bucket_key=key, attempts=1, window_started_at=now)
+        attempts, started = db.execute(statement.on_conflict_do_update(
+            index_elements=[LoginAttempt.bucket_key],
+            set_={
+                "attempts": case((expired, 1), else_=LoginAttempt.attempts + 1),
+                "window_started_at": case((expired, now), else_=LoginAttempt.window_started_at),
+            },
+        ).returning(LoginAttempt.attempts, LoginAttempt.window_started_at)).one()
+        if attempts > limit:
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            until = started + LOGIN_WINDOW
+            blocked_until = max(blocked_until, until) if blocked_until else until
+    db.commit()
+    if blocked_until:
+        retry_after = max(1, int((blocked_until - now).total_seconds()) + 1)
+        raise HTTPException(
+            status_code=429, detail="Too many sign-in attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def clear_login_failures(db: Session, client_ip: str, email: str) -> None:
+    db.execute(delete(LoginAttempt).where(LoginAttempt.bucket_key.in_(_login_buckets(client_ip, email))))
+    db.commit()
 
 
 def create_session_token(user: User) -> str:

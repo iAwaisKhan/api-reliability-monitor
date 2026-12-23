@@ -17,6 +17,14 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+
+    bucket_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Monitor(Base):
     __tablename__ = "monitors"
     __table_args__ = (

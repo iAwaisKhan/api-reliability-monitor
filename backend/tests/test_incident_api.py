@@ -99,6 +99,17 @@ class IncidentApiTests(unittest.TestCase):
             db.commit()
         self.assertFalse(self.client.get("/api/system/health").json()["dispatcher_stale"])
 
+    def test_overdue_check_is_reported_even_with_fresh_heartbeat(self):
+        self.login()
+        with self.factory() as db:
+            monitor = db.get(Monitor, self.monitor_id)
+            monitor.next_run_at = datetime.now(timezone.utc) - timedelta(seconds=30)
+            db.add(WorkerHeartbeat(worker_name="checker", last_seen_at=datetime.now(timezone.utc), version="0.2"))
+            db.commit()
+        health = self.client.get("/api/system/health").json()
+        self.assertFalse(health["checker_stale"])
+        self.assertEqual(health["overdue_checks"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

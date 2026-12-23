@@ -1,15 +1,15 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .auth import COOKIE_NAME, current_user, require_origin, set_session_cookie, verify_password
+from .auth import COOKIE_NAME, clear_login_failures, current_user, require_origin, reserve_login_attempt, set_session_cookie, verify_password
 from .config import get_settings
 from .db import get_db
-from .metrics import calculate_metrics, window_start
+from .metrics import query_metrics, window_start
 from .models import Check, Incident, Monitor, Notification, User, WorkerHeartbeat
 from .schemas import CheckPage, IncidentPage, LoginRequest, MonitorCreate, MonitorPatch, MonitorResponse, UserResponse
 from .target_url import validate_target_url
@@ -31,10 +31,14 @@ def healthz():
 
 
 @app.post("/api/auth/login", status_code=204)
-def login(body: LoginRequest, response: Response, _origin: None = Depends(require_origin), db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+def login(body: LoginRequest, request: Request, response: Response, _origin: None = Depends(require_origin), db: Session = Depends(get_db)):
+    email = body.email.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    reserve_login_attempt(db, client_ip, email)
+    user = db.scalar(select(User).where(User.email == email))
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    clear_login_failures(db, client_ip, email)
     set_session_cookie(response, user)
     return Response(status_code=204, headers=response.headers)
 
@@ -57,9 +61,14 @@ def system_health(_user: User = Depends(current_user), db: Session = Depends(get
     db.execute(text("SELECT 1"))
     checker = db.get(WorkerHeartbeat, "checker")
     dispatcher = db.get(WorkerHeartbeat, "dispatcher")
+    overdue_cutoff = datetime.now(timezone.utc) - timedelta(seconds=12)
+    overdue_checks = db.scalar(select(func.count()).select_from(Monitor).where(
+        Monitor.enabled.is_(True), Monitor.next_run_at < overdue_cutoff,
+    )) or 0
     return {
         "api": "ok", "database": "ok",
         "checker_stale": checker_is_stale(checker),
+        "overdue_checks": overdue_checks,
         "checker_last_seen_at": checker.last_seen_at if checker else None,
         "dispatcher_stale": worker_is_stale(dispatcher, 30),
         "dispatcher_last_seen_at": dispatcher.last_seen_at if dispatcher else None,
@@ -133,8 +142,7 @@ def monitor_metrics(
     db: Session = Depends(get_db),
 ):
     monitor = owned_monitor(monitor_id, user, db)
-    checks = db.scalars(select(Check).where(Check.monitor_id == monitor_id, Check.checked_at >= window_start(window))).all()
-    return calculate_metrics(checks, window, monitor.current_state, checker_is_stale(db.get(WorkerHeartbeat, "checker")))
+    return query_metrics(db, monitor_id, window, monitor.current_state, checker_is_stale(db.get(WorkerHeartbeat, "checker")))
 
 
 @app.get("/api/monitors/{monitor_id}/incidents", response_model=IncidentPage)

@@ -47,10 +47,15 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, host: str, address: str, timeout: float):
         super().__init__(host, 443, timeout=timeout, context=ssl.create_default_context())
         self.address = address
+        self.deadline = time.monotonic() + timeout
 
     def connect(self) -> None:
         raw = socket.create_connection((self.address, self.port), self.timeout, self.source_address)
         try:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Connection timed out")
+            raw.settimeout(remaining)
             self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
         except BaseException:
             raw.close()
@@ -59,21 +64,29 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 def probe(job: CheckJob) -> ProbeResult:
     started = time.monotonic()
+    deadline = started + job.timeout_seconds
+
+    def remaining() -> float:
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("Check timed out")
+        return seconds
+
     connection = None
     status = None
     error_type = None
     error_summary = None
     try:
-        target = resolve_target_url(job.url)
+        target = resolve_target_url(job.url, timeout_seconds=remaining())
         if target.demo:
-            connection = http.client.HTTPConnection(target.address, target.port, timeout=job.timeout_seconds)
+            connection = http.client.HTTPConnection(target.address, target.port, timeout=remaining())
         else:
-            connection = PinnedHTTPSConnection(target.hostname, target.address, job.timeout_seconds)
+            connection = PinnedHTTPSConnection(target.hostname, target.address, remaining())
         connection.request("GET", target.path, headers={"Host": target.hostname, "User-Agent": "API-Reliability-Monitor/0.2"})
         if connection.sock:
-            remaining = max(0.1, job.timeout_seconds - (time.monotonic() - started))
-            connection.sock.settimeout(remaining)
+            connection.sock.settimeout(remaining())
         status = connection.getresponse().status
+        remaining()
         if status != job.expected_status:
             error_type = "UNEXPECTED_STATUS"
             error_summary = f"Expected {job.expected_status}, received {status}"

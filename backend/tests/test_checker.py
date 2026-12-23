@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from unittest.mock import Mock, patch
 
+import dns.exception
 os.environ.setdefault("SESSION_SECRET", "test-only-secret-with-more-than-thirty-two-characters")
 os.environ.setdefault("APP_ORIGIN", "http://localhost:5173")
 os.environ.setdefault("COOKIE_SECURE", "false")
@@ -60,13 +61,18 @@ class ProbeTests(unittest.TestCase):
             self.assertGreaterEqual(result.duration_ms, 0)
 
     def test_dns_rebinding_to_private_address_is_blocked(self):
-        answers = [
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
-        ]
-        with patch("app.target_url.socket.getaddrinfo", return_value=answers):
+        answers = (["93.184.216.34"], ["127.0.0.1"])
+        with patch("app.target_url.dns.resolver.resolve", side_effect=answers):
             with self.assertRaises(UnsafeTarget):
                 resolve_target_url("https://example.org/health")
+
+    def test_dns_timeout_is_classified_and_does_not_connect(self):
+        with patch("app.target_url.dns.resolver.resolve", side_effect=dns.exception.Timeout), patch(
+            "app.checker.PinnedHTTPSConnection"
+        ) as connection:
+            result = probe(CheckJob(uuid.uuid4(), "https://example.org/health", 200, 2, datetime.now(timezone.utc)))
+        self.assertEqual(result.error_type, "TIMEOUT")
+        connection.assert_not_called()
 
     def test_unsafe_target_does_not_make_network_request(self):
         with patch("app.checker.resolve_target_url", side_effect=UnsafeTarget("blocked")):

@@ -1,6 +1,6 @@
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault("SESSION_SECRET", "test-only-secret-with-more-than-thirty-two-characters")
 os.environ.setdefault("APP_ORIGIN", "http://localhost:5173")
@@ -8,14 +8,14 @@ os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("ALLOW_LOCAL_DEMO_TARGET", "true")
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth import hash_password
 from app.db import Base, get_db
 from app.main import app
-from app.models import User
+from app.models import LoginAttempt, User
 
 
 class ApiTests(unittest.TestCase):
@@ -54,6 +54,28 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(self.client.get("/api/system/health").json()["checker_stale"])
         self.assertEqual(self.client.post("/api/auth/logout", headers=self.origin).status_code, 204)
         self.assertEqual(self.client.get("/api/me").status_code, 401)
+
+    def test_failed_login_is_limited_and_recovers_after_window(self):
+        credentials = {"email": "admin@example.com", "password": "wrong"}
+        for _ in range(5):
+            self.assertEqual(self.client.post("/api/auth/login", json=credentials, headers=self.origin).status_code, 401)
+        blocked = self.client.post("/api/auth/login", json={**credentials, "password": "correct horse battery staple"}, headers=self.origin)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertGreater(int(blocked.headers["Retry-After"]), 0)
+        with self.factory() as db:
+            for row in db.scalars(select(LoginAttempt)):
+                row.window_started_at = datetime.now(timezone.utc) - timedelta(minutes=16)
+            db.commit()
+        self.login()
+        with self.factory() as db:
+            self.assertEqual(db.scalars(select(LoginAttempt)).all(), [])
+
+    def test_failed_logins_across_emails_share_ip_limit(self):
+        for index in range(20):
+            response = self.client.post("/api/auth/login", json={"email": f"other{index}@example.com", "password": "wrong"}, headers=self.origin)
+            self.assertEqual(response.status_code, 401)
+        blocked = self.client.post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse battery staple"}, headers=self.origin)
+        self.assertEqual(blocked.status_code, 429)
 
     def test_create_edit_pause_resume_delete(self):
         self.login()

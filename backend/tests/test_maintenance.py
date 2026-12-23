@@ -10,8 +10,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.maintenance import cleanup_checks
-from app.models import Check, Incident, Monitor, Notification, User
+from app.maintenance import cleanup_checks, cleanup_login_attempts
+from app.models import Check, Incident, LoginAttempt, Monitor, Notification, User
 
 
 class RetentionTests(unittest.TestCase):
@@ -73,3 +73,20 @@ class RetentionTests(unittest.TestCase):
         with self.factory() as db:
             with self.assertRaisesRegex(ValueError, "timezone"):
                 cleanup_checks(db, datetime.now())
+
+    def test_login_bucket_cleanup_preview_and_apply(self):
+        old_key, fresh_key = "a" * 64, "b" * 64
+        with self.factory() as db:
+            db.add_all([
+                LoginAttempt(bucket_key=old_key, attempts=3, window_started_at=self.now - timedelta(hours=25)),
+                LoginAttempt(bucket_key=fresh_key, attempts=1, window_started_at=self.now - timedelta(minutes=10)),
+            ])
+            db.commit()
+            cutoff = self.now - timedelta(hours=24)
+            self.assertEqual(cleanup_login_attempts(db, cutoff), 1)
+            self.assertIsNotNone(db.get(LoginAttempt, old_key))
+            self.assertEqual(cleanup_login_attempts(db, cutoff, apply=True), 1)
+            self.assertIsNone(db.get(LoginAttempt, old_key))
+            self.assertIsNotNone(db.get(LoginAttempt, fresh_key))
+            with self.assertRaisesRegex(ValueError, "timezone"):
+                cleanup_login_attempts(db, datetime.now())
